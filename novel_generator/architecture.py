@@ -102,12 +102,20 @@ def Novel_architecture_generate(
     # Step1: 核心种子
     if "core_seed_result" not in partial_data:
         logging.info("Step1: Generating core_seed_prompt (核心种子) ...")
+        # 构建指导部分，让模板在核心种子阶段就发挥作用
+        guidance_parts = []
+        if story_template:
+            guidance_parts.append(f"【故事走线模板（重要参考）】\n{story_template}")
+        if user_guidance:
+            guidance_parts.append(f"【用户额外指导】\n{user_guidance}")
+        guidance_section = "\n\n".join(guidance_parts) if guidance_parts else ""
+        
         prompt_core = core_seed_prompt.format(
             topic=topic,
             genre=genre,
             number_of_chapters=number_of_chapters,
             word_number=word_number,
-            user_guidance=combined_guidance
+            guidance_section=guidance_section
         )
         core_seed_result = invoke_with_cleaning(llm_adapter, prompt_core)
         if not core_seed_result.strip():
