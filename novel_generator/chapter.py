@@ -538,10 +538,12 @@ def generate_chapter_draft(
     interface_format: str = "openai",
     max_tokens: int = 2048,
     timeout: int = 600,
-    custom_prompt_text: str = None
+    custom_prompt_text: str = None,
+    stream_callback = None  # 新增：流式输出回调
 ) -> str:
     """
-    生成章节草稿，支持自定义提示词
+    生成章节草稿，支持自定义提示词和流式输出
+    stream_callback: 可选的回调函数，用于流式输出，签名为 callback(chunk: str)
     """
     if custom_prompt_text is None:
         prompt_text = build_chapter_prompt(
@@ -582,7 +584,8 @@ def generate_chapter_draft(
         timeout=timeout
     )
 
-    chapter_content = invoke_with_cleaning(llm_adapter, prompt_text)
+    # 支持流式输出
+    chapter_content = invoke_with_cleaning(llm_adapter, prompt_text, stream_callback=stream_callback)
     if not chapter_content.strip():
         logging.warning("Generated chapter draft is empty.")
     chapter_file = os.path.join(chapters_dir, f"chapter_{novel_number}.txt")

@@ -228,6 +228,72 @@ class GeminiEmbeddingAdapter(BaseEmbeddingAdapter):
             logging.error(f"Gemini embed_content parse error: {e}\n{traceback.format_exc()}")
             return []
 
+class LocalEmbeddingAdapter(BaseEmbeddingAdapter):
+    """
+    本地Embedding适配器，使用sentence-transformers
+    支持的模型：
+    - shibing624/text2vec-base-chinese (中文，推荐)
+    - BAAI/bge-small-zh-v1.5 (中文，轻量)
+    - sentence-transformers/all-MiniLM-L6-v2 (英文，轻量)
+    """
+    _model_cache = {}  # 模型缓存，避免重复加载
+    
+    def __init__(self, model_name: str = "shibing624/text2vec-base-chinese"):
+        self.model_name = model_name
+        self._model = None
+        self._load_model()
+    
+    def _load_model(self):
+        """加载模型（带缓存）"""
+        if self.model_name in LocalEmbeddingAdapter._model_cache:
+            self._model = LocalEmbeddingAdapter._model_cache[self.model_name]
+            logging.info(f"Using cached local embedding model: {self.model_name}")
+            return
+            
+        try:
+            from sentence_transformers import SentenceTransformer
+            logging.info(f"Loading local embedding model: {self.model_name}...")
+            self._model = SentenceTransformer(self.model_name)
+            LocalEmbeddingAdapter._model_cache[self.model_name] = self._model
+            logging.info(f"Local embedding model loaded: {self.model_name}")
+        except ImportError:
+            raise ImportError(
+                "sentence-transformers 未安装。请运行: pip install sentence-transformers"
+            )
+        except Exception as e:
+            logging.error(f"Failed to load local embedding model: {e}")
+            raise
+    
+    def embed_documents(self, texts: List[str]) -> List[List[float]]:
+        if not self._model:
+            return [[]] * len(texts)
+        try:
+            embeddings = self._model.encode(texts, convert_to_numpy=True)
+            return [emb.tolist() for emb in embeddings]
+        except Exception as e:
+            logging.error(f"Local embedding error: {e}")
+            return [[]] * len(texts)
+    
+    def embed_query(self, query: str) -> List[float]:
+        if not self._model:
+            return []
+        try:
+            embedding = self._model.encode(query, convert_to_numpy=True)
+            return embedding.tolist()
+        except Exception as e:
+            logging.error(f"Local embedding error: {e}")
+            return []
+
+
+# 本地模型列表
+LOCAL_EMBEDDING_MODELS = {
+    "text2vec-base-chinese": "shibing624/text2vec-base-chinese",
+    "bge-small-zh": "BAAI/bge-small-zh-v1.5",
+    "bge-base-zh": "BAAI/bge-base-zh-v1.5",
+    "all-MiniLM-L6-v2": "sentence-transformers/all-MiniLM-L6-v2",
+}
+
+
 class SiliconFlowEmbeddingAdapter(BaseEmbeddingAdapter):
     """
     基于 SiliconFlow 的 embedding 适配器
@@ -309,5 +375,9 @@ def create_embedding_adapter(
         return GeminiEmbeddingAdapter(api_key, model_name, base_url)
     elif fmt == "siliconflow":
         return SiliconFlowEmbeddingAdapter(api_key, base_url, model_name)
+    elif fmt == "local" or fmt == "本地模型":
+        # 本地模型，model_name可以是简称或完整名称
+        full_model_name = LOCAL_EMBEDDING_MODELS.get(model_name, model_name)
+        return LocalEmbeddingAdapter(full_model_name)
     else:
         raise ValueError(f"Unknown embedding interface_format: {interface_format}")

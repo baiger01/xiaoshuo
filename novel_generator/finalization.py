@@ -81,16 +81,24 @@ def finalize_chapter(
     clear_file_content(character_state_file)
     save_string_to_txt(new_char_state, character_state_file)
 
-    update_vector_store(
-        embedding_adapter=create_embedding_adapter(
-            embedding_interface_format,
-            embedding_api_key,
-            embedding_url,
-            embedding_model_name
-        ),
-        new_chapter=chapter_text,
-        filepath=filepath
-    )
+    # 只有在embedding配置完整时才更新向量库
+    if embedding_api_key and embedding_url and embedding_model_name:
+        try:
+            update_vector_store(
+                embedding_adapter=create_embedding_adapter(
+                    embedding_interface_format,
+                    embedding_api_key,
+                    embedding_url,
+                    embedding_model_name
+                ),
+                new_chapter=chapter_text,
+                filepath=filepath
+            )
+            logging.info(f"Vector store updated for chapter {novel_number}.")
+        except Exception as e:
+            logging.warning(f"Failed to update vector store: {e}")
+    else:
+        logging.info(f"Skipping vector store update - embedding not configured.")
 
     logging.info(f"Chapter {novel_number} has been finalized.")
 

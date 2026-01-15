@@ -62,7 +62,8 @@ def Novel_architecture_generate(
     number_of_chapters: int,
     word_number: int,
     filepath: str,
-    user_guidance: str = "",  # 新增参数
+    user_guidance: str = "",
+    story_template: str = "",  # 新增：故事走线模板
     temperature: float = 0.7,
     max_tokens: int = 2048,
     timeout: int = 600
@@ -80,7 +81,13 @@ def Novel_architecture_generate(
     新增：
     - 在完成角色动力学设定后，依据该角色体系，使用 create_character_state_prompt 生成初始角色状态表，
       并存储到 character_state.txt，后续维护更新。
+    - story_template: 故事走线模板，用于指导情节架构生成
     """
+    # 合并用户指导和故事走线模板
+    combined_guidance = user_guidance
+    if story_template:
+        combined_guidance = f"{user_guidance}\n\n【故事走线模板】\n{story_template}" if user_guidance else f"【故事走线模板】\n{story_template}"
+    
     os.makedirs(filepath, exist_ok=True)
     partial_data = load_partial_architecture_data(filepath)
     llm_adapter = create_llm_adapter(
@@ -100,7 +107,7 @@ def Novel_architecture_generate(
             genre=genre,
             number_of_chapters=number_of_chapters,
             word_number=word_number,
-            user_guidance=user_guidance  # 修复：添加内容指导
+            user_guidance=combined_guidance
         )
         core_seed_result = invoke_with_cleaning(llm_adapter, prompt_core)
         if not core_seed_result.strip():
@@ -116,7 +123,7 @@ def Novel_architecture_generate(
         logging.info("Step2: Generating character_dynamics_prompt ...")
         prompt_character = character_dynamics_prompt.format(
             core_seed=partial_data["core_seed_result"].strip(),
-            user_guidance=user_guidance
+            user_guidance=combined_guidance
         )
         character_dynamics_result = invoke_with_cleaning(llm_adapter, prompt_character)
         if not character_dynamics_result.strip():
@@ -149,7 +156,7 @@ def Novel_architecture_generate(
         logging.info("Step3: Generating world_building_prompt ...")
         prompt_world = world_building_prompt.format(
             core_seed=partial_data["core_seed_result"].strip(),
-            user_guidance=user_guidance  # 修复：添加用户指导
+            user_guidance=combined_guidance
         )
         world_building_result = invoke_with_cleaning(llm_adapter, prompt_world)
         if not world_building_result.strip():
@@ -167,7 +174,7 @@ def Novel_architecture_generate(
             core_seed=partial_data["core_seed_result"].strip(),
             character_dynamics=partial_data["character_dynamics_result"].strip(),
             world_building=partial_data["world_building_result"].strip(),
-            user_guidance=user_guidance  # 修复：添加用户指导
+            user_guidance=combined_guidance
         )
         plot_arch_result = invoke_with_cleaning(llm_adapter, prompt_plot)
         if not plot_arch_result.strip():

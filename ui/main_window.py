@@ -16,7 +16,7 @@ from tooltips import tooltips
 
 from ui.context_menu import TextWidgetContextMenu
 from ui.main_tab import build_main_tab, build_left_layout, build_right_layout
-from ui.config_tab import build_config_tabview, load_config_btn, save_config_btn
+from ui.config_tab_simple import build_config_tabview, load_config_btn, save_config_btn
 from ui.novel_params_tab import build_novel_params_area, build_optional_buttons_area
 from ui.generation_handlers import (
     generate_novel_architecture_ui,
@@ -24,6 +24,7 @@ from ui.generation_handlers import (
     generate_chapter_draft_ui,
     finalize_chapter_ui,
     do_consistency_check,
+    do_smart_fix,
     import_knowledge_handler,
     clear_vectorstore_handler,
     show_plot_arcs_ui,
@@ -35,6 +36,7 @@ from ui.character_tab import build_character_tab, load_character_state, save_cha
 from ui.summary_tab import build_summary_tab, load_global_summary, save_global_summary
 from ui.chapters_tab import build_chapters_tab, refresh_chapters_list, on_chapter_selected, load_chapter_content, save_current_chapter, prev_chapter, next_chapter
 from ui.other_settings import build_other_settings_tab
+from ui.novel_list import NovelListManager, show_novel_list_dialog
 
 
 class NovelGeneratorGUI:
@@ -43,7 +45,7 @@ class NovelGeneratorGUI:
     """
     def __init__(self, master):
         self.master = master
-        self.master.title("Novel Generator GUI")
+        self.master.title("AI小说生成器")
         try:
             if os.path.exists("icon.ico"):
                 self.master.iconbitmap("icon.ico")
@@ -136,9 +138,12 @@ class NovelGeneratorGUI:
         if self.loaded_config and "other_params" in self.loaded_config:
             op = self.loaded_config["other_params"]
             self.topic_default = op.get("topic", "")
-            self.genre_var = ctk.StringVar(value=op.get("genre", "玄幻"))
-            self.num_chapters_var = ctk.StringVar(value=str(op.get("num_chapters", 10)))
-            self.word_number_var = ctk.StringVar(value=str(op.get("word_number", 3000)))
+            self.genre_var = ctk.StringVar(value=op.get("genre", "玄幻") or "玄幻")
+            # 确保num_chapters和word_number有合理的默认值
+            num_chapters = op.get("num_chapters", 10)
+            self.num_chapters_var = ctk.StringVar(value=str(num_chapters if num_chapters > 0 else 10))
+            word_number = op.get("word_number", 3000)
+            self.word_number_var = ctk.StringVar(value=str(word_number if word_number > 0 else 3000))
             self.filepath_var = ctk.StringVar(value=op.get("filepath", ""))
             self.chapter_num_var = ctk.StringVar(value=str(op.get("chapter_num", "1")))
             self.characters_involved_var = ctk.StringVar(value=op.get("characters_involved", ""))
@@ -146,6 +151,7 @@ class NovelGeneratorGUI:
             self.scene_location_var = ctk.StringVar(value=op.get("scene_location", ""))
             self.time_constraint_var = ctk.StringVar(value=op.get("time_constraint", ""))
             self.user_guidance_default = op.get("user_guidance", "")
+            self.story_template_var = ctk.StringVar(value=op.get("story_template", ""))
             self.webdav_url_var = ctk.StringVar(value=op.get("webdav_url", ""))
             self.webdav_username_var = ctk.StringVar(value=op.get("webdav_username", ""))
             self.webdav_password_var = ctk.StringVar(value=op.get("webdav_password", ""))
@@ -162,6 +168,45 @@ class NovelGeneratorGUI:
             self.scene_location_var = ctk.StringVar(value="")
             self.time_constraint_var = ctk.StringVar(value="")
             self.user_guidance_default = ""
+            self.story_template_var = ctk.StringVar(value="")
+
+        # --------------- 小说列表管理器 ---------------
+        self.novel_manager = NovelListManager(self.master, self.on_novel_selected)
+        self.current_novel_name = ctk.StringVar(value="未选择小说")
+
+        # --------------- 顶部工具栏 ---------------
+        self.toolbar = ctk.CTkFrame(self.master, height=40)
+        self.toolbar.pack(fill="x", padx=5, pady=5)
+        
+        # 小说列表按钮
+        self.novel_list_btn = ctk.CTkButton(
+            self.toolbar,
+            text="📚 小说列表",
+            command=self.show_novel_list,
+            font=("Microsoft YaHei", 12),
+            fg_color="#4169E1",
+            width=120
+        )
+        self.novel_list_btn.pack(side="left", padx=5)
+        
+        # 当前小说显示
+        self.current_novel_label = ctk.CTkLabel(
+            self.toolbar,
+            textvariable=self.current_novel_name,
+            font=("Microsoft YaHei", 12, "bold")
+        )
+        self.current_novel_label.pack(side="left", padx=20)
+        
+        # 新建小说按钮
+        self.new_novel_btn = ctk.CTkButton(
+            self.toolbar,
+            text="➕ 新建小说",
+            command=self.create_new_novel,
+            font=("Microsoft YaHei", 12),
+            fg_color="#2E8B57",
+            width=100
+        )
+        self.new_novel_btn.pack(side="left", padx=5)
 
         # --------------- 整体Tab布局 ---------------
         self.tabview = ctk.CTkTabview(self.master)
@@ -185,6 +230,95 @@ class NovelGeneratorGUI:
         info_text = tooltips.get(key, "暂无说明")
         messagebox.showinfo("参数说明", info_text)
 
+    def show_novel_list(self):
+        """显示小说列表对话框"""
+        show_novel_list_dialog(self.master, self.novel_manager, self.on_novel_selected)
+    
+    def create_new_novel(self):
+        """创建新小说"""
+        from ui.novel_list import show_create_novel_dialog
+        show_create_novel_dialog(self.master, self.novel_manager, self._on_novel_created)
+    
+    def _on_novel_created(self):
+        """新小说创建后的回调"""
+        # 刷新小说列表
+        self.safe_log("✅ 新小说创建成功")
+    
+    def on_novel_selected(self, novel_path, novel_info):
+        """选择小说后的回调"""
+        try:
+            # 更新保存路径
+            self.filepath_var.set(novel_path)
+            
+            # 更新当前小说名称显示
+            novel_name = novel_info.get('name', os.path.basename(novel_path))
+            self.current_novel_name.set(f"📖 当前: {novel_name}")
+            
+            # 更新主题
+            topic = novel_info.get('topic', '')
+            if topic:
+                self.topic_text.delete("0.0", "end")
+                self.topic_text.insert("0.0", topic)
+            
+            # 更新类型
+            genre = novel_info.get('genre', '')
+            if genre:
+                self.genre_var.set(genre)
+            
+            # 自动获取章节号
+            self.auto_get_chapter_num()
+            
+            # 加载小说相关文件
+            self._load_novel_files(novel_path)
+            
+            self.safe_log(f"✅ 已加载小说: {novel_name}")
+            self.safe_log(f"📁 路径: {novel_path}")
+            
+        except Exception as e:
+            self.safe_log(f"❌ 加载小说失败: {str(e)}")
+    
+    def _load_novel_files(self, novel_path):
+        """加载小说相关文件"""
+        try:
+            # 加载小说架构
+            arch_file = os.path.join(novel_path, "novel_architecture.txt")
+            if os.path.exists(arch_file):
+                arch_content = read_file(arch_file)
+                if arch_content and hasattr(self, 'setting_text'):
+                    self.setting_text.delete("0.0", "end")
+                    self.setting_text.insert("0.0", arch_content)
+            
+            # 加载章节蓝图
+            dir_file = os.path.join(novel_path, "novel_directory.txt")
+            if os.path.exists(dir_file):
+                dir_content = read_file(dir_file)
+                if dir_content and hasattr(self, 'directory_text'):
+                    self.directory_text.delete("0.0", "end")
+                    self.directory_text.insert("0.0", dir_content)
+            
+            # 加载角色状态
+            char_file = os.path.join(novel_path, "character_state.txt")
+            if os.path.exists(char_file):
+                char_content = read_file(char_file)
+                if char_content and hasattr(self, 'character_text'):
+                    self.character_text.delete("0.0", "end")
+                    self.character_text.insert("0.0", char_content)
+            
+            # 加载全局总结
+            summary_file = os.path.join(novel_path, "global_summary.txt")
+            if os.path.exists(summary_file):
+                summary_content = read_file(summary_file)
+                if summary_content and hasattr(self, 'summary_text'):
+                    self.summary_text.delete("0.0", "end")
+                    self.summary_text.insert("0.0", summary_content)
+            
+            # 刷新章节列表
+            if hasattr(self, 'refresh_chapters_list'):
+                self.refresh_chapters_list()
+                
+        except Exception as e:
+            self.safe_log(f"⚠️ 加载部分文件失败: {str(e)}")
+
     def safe_get_int(self, var, default=1):
         try:
             val_str = str(var.get()).strip()
@@ -201,6 +335,55 @@ class NovelGeneratorGUI:
 
     def safe_log(self, message: str):
         self.master.after(0, lambda: self.log(message))
+    
+    def log_prompt(self, prompt: str, title: str = "Prompt"):
+        """记录Prompt到日志（可折叠显示）"""
+        separator = "=" * 50
+        log_message = f"\n{separator}\n📤 {title}\n{separator}\n{prompt[:500]}{'...(已截断)' if len(prompt) > 500 else ''}\n{separator}\n"
+        self.safe_log(log_message)
+    
+    def log_response(self, response: str, title: str = "Response"):
+        """记录AI响应到日志"""
+        separator = "-" * 50
+        log_message = f"\n{separator}\n📥 {title}\n{separator}\n{response[:300]}{'...(已截断)' if len(response) > 300 else ''}\n{separator}\n"
+        self.safe_log(log_message)
+    
+    def stream_write(self, text: str, clear: bool = False):
+        """流式输出到本章内容框"""
+        def update():
+            if hasattr(self, 'chapter_result'):
+                if clear:
+                    self.chapter_result.delete("0.0", "end")
+                self.chapter_result.insert("end", text)
+                self.chapter_result.see("end")
+                # 更新字数
+                content = self.chapter_result.get("0.0", "end")
+                count = len(content) - 1
+                self.chapter_label.configure(text=f"📝 本章内容（可编辑）  字数：{count}")
+        self.master.after(0, update)
+    
+    def stream_clear(self):
+        """清空本章内容框"""
+        def update():
+            if hasattr(self, 'chapter_result'):
+                self.chapter_result.delete("0.0", "end")
+                self.chapter_label.configure(text=f"📝 本章内容（可编辑）  字数：0")
+        self.master.after(0, update)
+    
+    def stream_append(self, text: str):
+        """追加文本到本章内容框（用于流式生成）"""
+        def update():
+            try:
+                if hasattr(self, 'chapter_result'):
+                    self.chapter_result.insert("end", text)
+                    self.chapter_result.see("end")
+                    # 更新字数
+                    content = self.chapter_result.get("0.0", "end")
+                    count = len(content) - 1
+                    self.chapter_label.configure(text=f"📝 本章内容（可编辑）  字数：{count}")
+            except Exception as e:
+                print(f"❌ stream_append更新UI失败: {e}")
+        self.master.after(0, update)
 
     def disable_button_safe(self, btn):
         self.master.after(0, lambda: btn.configure(state="disabled"))
@@ -260,10 +443,775 @@ class NovelGeneratorGUI:
             handle_exception_func=self.handle_exception
         )
     
-    def browse_folder(self):
-        selected_dir = filedialog.askdirectory()
-        if selected_dir:
-            self.filepath_var.set(selected_dir)
+    def fetch_available_models(self):
+        """
+        获取当前配置的API可用模型列表
+        """
+        def task():
+            try:
+                from model_fetcher import fetch_models
+                
+                self.safe_log("正在获取可用模型列表...")
+                
+                interface_format = self.interface_format_var.get().strip()
+                api_key = self.api_key_var.get().strip()
+                base_url = self.base_url_var.get().strip()
+                
+                if not api_key:
+                    self.safe_log("❌ 请先配置API Key")
+                    return
+                
+                if not base_url:
+                    self.safe_log("❌ 请先配置Base URL")
+                    return
+                
+                models = fetch_models(interface_format, api_key, base_url, timeout=30)
+                
+                if models:
+                    self.safe_log(f"✅ 成功获取 {len(models)} 个可用模型:")
+                    for i, model in enumerate(models, 1):
+                        self.safe_log(f"  {i}. {model}")
+                    
+                    # 更新下拉框选项
+                    self.master.after(0, lambda: self._update_model_combobox(models))
+                    
+                    # 弹出选择窗口
+                    self.master.after(0, lambda: self._show_model_selection_dialog(models))
+                else:
+                    self.safe_log("⚠️ 未找到可用模型")
+                    
+            except Exception as e:
+                self.safe_log(f"❌ 获取模型列表失败: {str(e)}")
+                self.handle_exception("获取模型列表时出错")
+        
+        threading.Thread(target=task, daemon=True).start()
+    
+    def fetch_available_embedding_models(self):
+        """
+        获取当前配置的Embedding API可用模型列表
+        """
+        def task():
+            try:
+                from model_fetcher import fetch_embedding_models
+                
+                self.safe_log("正在获取可用Embedding模型列表...")
+                
+                interface_format = self.embedding_interface_format_var.get().strip()
+                api_key = self.embedding_api_key_var.get().strip()
+                base_url = self.embedding_url_var.get().strip()
+                
+                if not api_key and interface_format.lower() != "ollama":
+                    self.safe_log("❌ 请先配置Embedding API Key")
+                    return
+                
+                if not base_url:
+                    self.safe_log("❌ 请先配置Embedding Base URL")
+                    return
+                
+                models = fetch_embedding_models(interface_format, api_key, base_url, timeout=30)
+                
+                if models:
+                    self.safe_log(f"✅ 成功获取 {len(models)} 个可用Embedding模型:")
+                    for i, model in enumerate(models, 1):
+                        self.safe_log(f"  {i}. {model}")
+                    
+                    # 更新下拉框选项
+                    self.master.after(0, lambda: self._update_embedding_model_combobox(models))
+                    
+                    # 弹出选择窗口
+                    self.master.after(0, lambda: self._show_embedding_model_selection_dialog(models))
+                else:
+                    self.safe_log("⚠️ 未找到可用Embedding模型")
+                    
+            except Exception as e:
+                self.safe_log(f"❌ 获取Embedding模型列表失败: {str(e)}")
+                self.handle_exception("获取Embedding模型列表时出错")
+        
+        threading.Thread(target=task, daemon=True).start()
+    
+    def _update_model_combobox(self, models):
+        """
+        更新LLM模型下拉框的选项
+        """
+        try:
+            self.safe_log(f"🔄 正在更新模型下拉框...")
+            if hasattr(self, 'model_name_combobox'):
+                self.safe_log(f"✅ 找到模型下拉框控件")
+                self.model_name_combobox.configure(values=models)
+                self.safe_log(f"✅ 已更新模型下拉框，共 {len(models)} 个选项")
+                # 显示前几个模型作为确认
+                preview = models[:3] if len(models) > 3 else models
+                self.safe_log(f"📋 下拉框选项预览: {', '.join(preview)}")
+            else:
+                self.safe_log(f"❌ 未找到模型下拉框控件 (model_name_combobox)")
+                # 列出所有可用属性进行调试
+                attrs = [attr for attr in dir(self) if 'model' in attr.lower()]
+                self.safe_log(f"🔍 可用的模型相关属性: {attrs}")
+        except Exception as e:
+            self.safe_log(f"❌ 更新模型下拉框失败: {str(e)}")
+            import traceback
+            self.safe_log(f"🐛 详细错误: {traceback.format_exc()}")
+    
+    def _update_embedding_model_combobox(self, models):
+        """
+        更新Embedding模型下拉框的选项
+        """
+        try:
+            self.safe_log(f"🔄 正在更新Embedding模型下拉框...")
+            if hasattr(self, 'embedding_model_name_combobox'):
+                self.safe_log(f"✅ 找到Embedding模型下拉框控件")
+                self.embedding_model_name_combobox.configure(values=models)
+                self.safe_log(f"✅ 已更新Embedding模型下拉框，共 {len(models)} 个选项")
+                # 显示前几个模型作为确认
+                preview = models[:3] if len(models) > 3 else models
+                self.safe_log(f"📋 下拉框选项预览: {', '.join(preview)}")
+            else:
+                self.safe_log(f"❌ 未找到Embedding模型下拉框控件 (embedding_model_name_combobox)")
+                # 列出所有可用属性进行调试
+                attrs = [attr for attr in dir(self) if 'embedding' in attr.lower() and 'model' in attr.lower()]
+                self.safe_log(f"🔍 可用的Embedding模型相关属性: {attrs}")
+        except Exception as e:
+            self.safe_log(f"❌ 更新Embedding模型下拉框失败: {str(e)}")
+            import traceback
+            self.safe_log(f"🐛 详细错误: {traceback.format_exc()}")
+    
+    def _show_model_selection_dialog(self, models):
+        """
+        显示模型选择对话框
+        """
+        dialog = ctk.CTkToplevel(self.master)
+        dialog.title("选择模型")
+        dialog.geometry("500x650")
+        dialog.transient(self.master)
+        dialog.grab_set()
+        
+        # 标题
+        title_label = ctk.CTkLabel(
+            dialog, 
+            text=f"找到 {len(models)} 个可用模型，请选择:",
+            font=("Microsoft YaHei", 14, "bold")
+        )
+        title_label.pack(pady=10)
+        
+        # 当前模型显示
+        current_model_label = ctk.CTkLabel(
+            dialog,
+            text=f"当前模型: {self.model_name_var.get()}",
+            font=("Microsoft YaHei", 11),
+            text_color="gray"
+        )
+        current_model_label.pack(pady=5)
+        
+        # 搜索框
+        search_var = ctk.StringVar()
+        search_entry = ctk.CTkEntry(
+            dialog,
+            textvariable=search_var,
+            placeholder_text="搜索模型...",
+            font=("Microsoft YaHei", 12)
+        )
+        search_entry.pack(fill="x", padx=20, pady=5)
+        
+        # 滚动列表
+        scroll_frame = ctk.CTkScrollableFrame(dialog)
+        scroll_frame.pack(fill="both", expand=True, padx=20, pady=10)
+        
+        # 存储按钮引用
+        model_buttons = []
+        
+        def filter_models(*args):
+            search_text = search_var.get().lower()
+            for btn, model in model_buttons:
+                if search_text in model.lower():
+                    btn.pack(fill="x", pady=2)
+                else:
+                    btn.pack_forget()
+        
+        def select_model(model_name):
+            # 更新界面变量
+            self.model_name_var.set(model_name)
+            
+            # 更新配置并保存
+            try:
+                config = load_config(self.config_file) or {}
+                
+                # 获取当前LLM配置名称
+                current_llm_config = self.interface_config_var.get()
+                
+                # 确保llm_configs存在
+                if "llm_configs" not in config:
+                    config["llm_configs"] = {}
+                
+                # 确保当前配置存在
+                if current_llm_config not in config["llm_configs"]:
+                    config["llm_configs"][current_llm_config] = {}
+                
+                # 更新模型名称
+                config["llm_configs"][current_llm_config]["model_name"] = model_name
+                
+                # 保存配置
+                save_config(config, self.config_file)
+                
+                self.safe_log(f"✅ 已选择并保存模型: {model_name}")
+                
+            except Exception as e:
+                self.safe_log(f"❌ 保存配置失败: {str(e)}")
+            
+            dialog.destroy()
+        
+        # 创建模型按钮
+        current_model = self.model_name_var.get()
+        for model in models:
+            # 如果是当前模型，使用不同颜色
+            if model == current_model:
+                btn = ctk.CTkButton(
+                    scroll_frame,
+                    text=f"✓ {model} (当前)",
+                    command=lambda m=model: select_model(m),
+                    font=("Microsoft YaHei", 11),
+                    anchor="w",
+                    fg_color="green"
+                )
+            else:
+                btn = ctk.CTkButton(
+                    scroll_frame,
+                    text=model,
+                    command=lambda m=model: select_model(m),
+                    font=("Microsoft YaHei", 11),
+                    anchor="w"
+                )
+            btn.pack(fill="x", pady=2)
+            model_buttons.append((btn, model))
+        
+        # 绑定搜索事件
+        search_var.trace("w", filter_models)
+        
+        # 底部按钮框架
+        btn_frame = ctk.CTkFrame(dialog)
+        btn_frame.pack(fill="x", padx=20, pady=10)
+        
+        # 关闭按钮
+        close_btn = ctk.CTkButton(
+            btn_frame,
+            text="取消",
+            command=dialog.destroy,
+            font=("Microsoft YaHei", 12)
+        )
+        close_btn.pack(side="right", padx=5)
+    
+    def _show_embedding_model_selection_dialog(self, models):
+        """
+        显示Embedding模型选择对话框
+        """
+        dialog = ctk.CTkToplevel(self.master)
+        dialog.title("选择Embedding模型")
+        dialog.geometry("500x650")
+        dialog.transient(self.master)
+        dialog.grab_set()
+        
+        # 标题
+        title_label = ctk.CTkLabel(
+            dialog, 
+            text=f"找到 {len(models)} 个可用Embedding模型，请选择:",
+            font=("Microsoft YaHei", 14, "bold")
+        )
+        title_label.pack(pady=10)
+        
+        # 当前模型显示
+        current_model_label = ctk.CTkLabel(
+            dialog,
+            text=f"当前模型: {self.embedding_model_name_var.get()}",
+            font=("Microsoft YaHei", 11),
+            text_color="gray"
+        )
+        current_model_label.pack(pady=5)
+        
+        # 搜索框
+        search_var = ctk.StringVar()
+        search_entry = ctk.CTkEntry(
+            dialog,
+            textvariable=search_var,
+            placeholder_text="搜索模型...",
+            font=("Microsoft YaHei", 12)
+        )
+        search_entry.pack(fill="x", padx=20, pady=5)
+        
+        # 滚动列表
+        scroll_frame = ctk.CTkScrollableFrame(dialog)
+        scroll_frame.pack(fill="both", expand=True, padx=20, pady=10)
+        
+        # 存储按钮引用
+        model_buttons = []
+        
+        def filter_models(*args):
+            search_text = search_var.get().lower()
+            for btn, model in model_buttons:
+                if search_text in model.lower():
+                    btn.pack(fill="x", pady=2)
+                else:
+                    btn.pack_forget()
+        
+        def select_model(model_name):
+            # 更新界面变量
+            self.embedding_model_name_var.set(model_name)
+            
+            # 更新配置并保存
+            try:
+                config = load_config(self.config_file) or {}
+                
+                # 获取当前Embedding接口格式
+                current_interface = self.embedding_interface_format_var.get()
+                
+                # 确保embedding_configs存在
+                if "embedding_configs" not in config:
+                    config["embedding_configs"] = {}
+                
+                # 确保当前配置存在
+                if current_interface not in config["embedding_configs"]:
+                    config["embedding_configs"][current_interface] = {}
+                
+                # 更新模型名称
+                config["embedding_configs"][current_interface]["model_name"] = model_name
+                
+                # 保存配置
+                save_config(config, self.config_file)
+                
+                self.safe_log(f"✅ 已选择并保存Embedding模型: {model_name}")
+                
+            except Exception as e:
+                self.safe_log(f"❌ 保存配置失败: {str(e)}")
+            
+            dialog.destroy()
+        
+        # 创建模型按钮
+        current_model = self.embedding_model_name_var.get()
+        for model in models:
+            # 如果是当前模型，使用不同颜色
+            if model == current_model:
+                btn = ctk.CTkButton(
+                    scroll_frame,
+                    text=f"✓ {model} (当前)",
+                    command=lambda m=model: select_model(m),
+                    font=("Microsoft YaHei", 11),
+                    anchor="w",
+                    fg_color="green"
+                )
+            else:
+                btn = ctk.CTkButton(
+                    scroll_frame,
+                    text=model,
+                    command=lambda m=model: select_model(m),
+                    font=("Microsoft YaHei", 11),
+                    anchor="w"
+                )
+            btn.pack(fill="x", pady=2)
+            model_buttons.append((btn, model))
+        
+        # 绑定搜索事件
+        search_var.trace("w", filter_models)
+        
+        # 底部按钮框架
+        btn_frame = ctk.CTkFrame(dialog)
+        btn_frame.pack(fill="x", padx=20, pady=10)
+        
+        # 关闭按钮
+        close_btn = ctk.CTkButton(
+            btn_frame,
+            text="取消",
+            command=dialog.destroy,
+            font=("Microsoft YaHei", 12)
+        )
+        close_btn.pack(side="right", padx=5)
+    
+    def generate_ai_topic(self):
+        """AI自动生成小说主题"""
+        def task():
+            try:
+                from llm_adapters import create_llm_adapter
+                
+                self.safe_log("正在AI生成小说主题...")
+                
+                # 获取当前配置
+                interface_format = self.interface_format_var.get().strip()
+                api_key = self.api_key_var.get().strip()
+                base_url = self.base_url_var.get().strip()
+                model_name = self.model_name_var.get().strip()
+                
+                # 详细的配置检查
+                self.safe_log(f"🔧 配置检查:")
+                self.safe_log(f"  接口格式: {interface_format}")
+                self.safe_log(f"  模型名称: {model_name}")
+                self.safe_log(f"  接口地址: {base_url}")
+                self.safe_log(f"  API Key: {'已配置' if api_key else '未配置'}")
+                
+                if not api_key:
+                    self.safe_log("❌ 请先配置API Key")
+                    return
+                    
+                if not model_name:
+                    self.safe_log("❌ 请先配置模型名称")
+                    return
+                    
+                if not base_url:
+                    self.safe_log("❌ 请先配置接口地址")
+                    return
+                
+                # 获取当前选择的类型
+                genre = self.genre_var.get().strip()
+                genre_hint = f"类型为{genre}的" if genre else ""
+                self.safe_log(f"📚 小说类型: {genre if genre else '未指定'}")
+                
+                # 创建LLM适配器
+                self.safe_log("🔗 正在创建LLM适配器...")
+                llm_adapter = create_llm_adapter(
+                    interface_format=interface_format,
+                    base_url=base_url,
+                    model_name=model_name,
+                    api_key=api_key,
+                    temperature=0.8,  # 提高创造性
+                    max_tokens=500,
+                    timeout=30
+                )
+                self.safe_log("✅ LLM适配器创建成功")
+                
+                # 生成主题的提示词
+                prompt = f"""请为我生成一个{genre_hint}小说主题。要求：
+1. 主题要新颖有趣，具有吸引力
+2. 包含核心冲突和故事背景
+3. 字数控制在100-200字
+4. 直接输出主题内容，不要额外说明
+
+示例格式：
+在未来世界，人类通过基因改造获得了超能力，但代价是寿命大幅缩短。主角是一名基因修复师，意外发现了延长寿命的秘密，却卷入了政府与反抗军的斗争中。他必须在拯救人类和保护自己之间做出选择。"""
+                
+                self.safe_log("📝 正在调用AI生成主题...")
+                
+                # 调用LLM生成主题
+                topic = llm_adapter.invoke(prompt).strip()
+                
+                self.safe_log(f"📤 AI返回内容长度: {len(topic) if topic else 0}")
+                
+                if topic and len(topic) > 10:  # 确保返回的内容有意义
+                    # 更新主题文本框
+                    self.master.after(0, lambda: self._update_topic_text(topic))
+                    self.safe_log(f"✅ AI主题生成完成")
+                    self.safe_log(f"📖 生成的主题: {topic[:100]}...")
+                else:
+                    self.safe_log("⚠️ AI返回内容为空或过短，请重试")
+                    if topic:
+                        self.safe_log(f"🔍 返回内容: '{topic}'")
+                    
+            except Exception as e:
+                self.safe_log(f"❌ AI主题生成失败: {str(e)}")
+                import traceback
+                error_details = traceback.format_exc()
+                self.safe_log(f"🐛 详细错误: {error_details}")
+                
+                # 常见错误的解决建议
+                if "timeout" in str(e).lower():
+                    self.safe_log("💡 建议: 网络超时，请检查网络连接或增加超时时间")
+                elif "401" in str(e) or "unauthorized" in str(e).lower():
+                    self.safe_log("💡 建议: API Key无效，请检查API Key配置")
+                elif "404" in str(e) or "not found" in str(e).lower():
+                    self.safe_log("💡 建议: 接口地址错误或模型不存在，请检查配置")
+                elif "connection" in str(e).lower():
+                    self.safe_log("💡 建议: 网络连接问题，请检查网络或代理设置")
+        
+        threading.Thread(target=task, daemon=True).start()
+    
+    def polish_ai_topic(self):
+        """AI润色小说主题"""
+        current_topic = self.topic_text.get("0.0", "end").strip()
+        
+        if not current_topic:
+            messagebox.showwarning("提示", "请先输入或生成主题内容")
+            return
+        
+        def task():
+            try:
+                from llm_adapters import create_llm_adapter
+                
+                self.safe_log("正在AI润色小说主题...")
+                
+                # 获取当前配置
+                interface_format = self.interface_format_var.get().strip()
+                api_key = self.api_key_var.get().strip()
+                base_url = self.base_url_var.get().strip()
+                model_name = self.model_name_var.get().strip()
+                
+                if not api_key or not model_name:
+                    self.safe_log("❌ 请先配置API Key和模型")
+                    return
+                
+                # 获取当前选择的类型
+                genre = self.genre_var.get().strip()
+                
+                # 创建LLM适配器
+                llm_adapter = create_llm_adapter(
+                    interface_format=interface_format,
+                    base_url=base_url,
+                    model_name=model_name,
+                    api_key=api_key,
+                    temperature=0.7,
+                    max_tokens=800,
+                    timeout=60
+                )
+                
+                # 专业的润色提示词
+                polish_prompt = f"""作为专业的小说策划师，请对以下{genre}小说主题进行深度润色和优化：
+
+原始主题：
+{current_topic}
+
+润色要求：
+1. **故事核心**：强化核心冲突和戏剧张力
+2. **人物设定**：丰富主角的动机和成长弧线
+3. **世界观**：完善背景设定的独特性和吸引力
+4. **情节钩子**：增加引人入胜的开篇和悬念点
+5. **商业价值**：提升读者代入感和市场吸引力
+6. **文字表达**：使用更精准、有感染力的描述
+
+请输出润色后的主题（200-300字），要求：
+- 保持原有故事内核
+- 增强戏剧冲突
+- 丰富细节描述
+- 提升文学性和商业性
+- 直接输出润色结果，无需额外说明"""
+                
+                # 调用LLM进行润色
+                polished_topic = llm_adapter.invoke(polish_prompt).strip()
+                
+                if polished_topic:
+                    # 弹窗显示润色结果
+                    self.master.after(0, lambda: self._show_polish_dialog(current_topic, polished_topic, llm_adapter))
+                    self.safe_log(f"✅ AI主题润色完成")
+                else:
+                    self.safe_log("⚠️ AI主题润色失败，请重试")
+                    
+            except Exception as e:
+                self.safe_log(f"❌ AI主题润色失败: {str(e)}")
+                import traceback
+                self.safe_log(f"🐛 详细错误: {traceback.format_exc()}")
+        
+        threading.Thread(target=task, daemon=True).start()
+    
+    def _show_polish_dialog(self, original_topic, polished_topic, llm_adapter):
+        """显示润色结果对话框"""
+        dialog = ctk.CTkToplevel(self.master)
+        dialog.title("AI主题润色结果")
+        dialog.geometry("800x700")
+        dialog.transient(self.master)
+        dialog.grab_set()
+        
+        # 主容器
+        main_frame = ctk.CTkFrame(dialog)
+        main_frame.pack(fill="both", expand=True, padx=10, pady=10)
+        main_frame.columnconfigure(0, weight=1)
+        main_frame.rowconfigure(1, weight=1)
+        main_frame.rowconfigure(3, weight=1)
+        
+        # 标题
+        title_label = ctk.CTkLabel(
+            main_frame, 
+            text="🎨 AI主题润色结果对比",
+            font=("Microsoft YaHei", 16, "bold")
+        )
+        title_label.grid(row=0, column=0, pady=10)
+        
+        # 原始主题
+        original_label = ctk.CTkLabel(
+            main_frame, 
+            text="📝 原始主题:",
+            font=("Microsoft YaHei", 12, "bold")
+        )
+        original_label.grid(row=1, column=0, sticky="w", pady=(10,5))
+        
+        original_text = ctk.CTkTextbox(
+            main_frame, 
+            height=120,
+            font=("Microsoft YaHei", 11)
+        )
+        original_text.grid(row=2, column=0, sticky="ew", pady=(0,10))
+        original_text.insert("0.0", original_topic)
+        original_text.configure(state="disabled")
+        
+        # 润色后主题
+        polished_label = ctk.CTkLabel(
+            main_frame, 
+            text="✨ 润色后主题:",
+            font=("Microsoft YaHei", 12, "bold")
+        )
+        polished_label.grid(row=3, column=0, sticky="w", pady=(10,5))
+        
+        polished_text = ctk.CTkTextbox(
+            main_frame, 
+            height=120,
+            font=("Microsoft YaHei", 11)
+        )
+        polished_text.grid(row=4, column=0, sticky="ew", pady=(0,10))
+        polished_text.insert("0.0", polished_topic)
+        
+        # 修改意见输入框
+        feedback_label = ctk.CTkLabel(
+            main_frame, 
+            text="💡 修改意见（可选，输入后点击二次润色）:",
+            font=("Microsoft YaHei", 12, "bold")
+        )
+        feedback_label.grid(row=5, column=0, sticky="w", pady=(10,5))
+        
+        feedback_text = ctk.CTkTextbox(
+            main_frame, 
+            height=80,
+            font=("Microsoft YaHei", 11)
+        )
+        feedback_text.grid(row=6, column=0, sticky="ew", pady=(0,10))
+        
+        # 按钮区域
+        button_frame = ctk.CTkFrame(main_frame)
+        button_frame.grid(row=7, column=0, sticky="ew", pady=10)
+        button_frame.columnconfigure((0,1,2,3), weight=1)
+        
+        # 采用润色结果按钮
+        def accept_polish():
+            current_polished = polished_text.get("0.0", "end").strip()
+            self.topic_text.delete("0.0", "end")
+            self.topic_text.insert("0.0", current_polished)
+            self.safe_log("✅ 已采用润色后的主题")
+            dialog.destroy()
+        
+        accept_btn = ctk.CTkButton(
+            button_frame,
+            text="✅ 采用润色",
+            command=accept_polish,
+            font=("Microsoft YaHei", 12),
+            fg_color="#2E8B57"
+        )
+        accept_btn.grid(row=0, column=0, padx=5, pady=5, sticky="ew")
+        
+        # 二次润色按钮
+        def second_polish():
+            feedback = feedback_text.get("0.0", "end").strip()
+            current_polished = polished_text.get("0.0", "end").strip()
+            
+            if not feedback:
+                messagebox.showwarning("提示", "请先输入修改意见")
+                return
+            
+            def polish_task():
+                try:
+                    self.safe_log("🔄 正在进行二次润色...")
+                    
+                    # 二次润色提示词
+                    second_polish_prompt = f"""请根据用户的修改意见，对润色后的主题进行进一步优化：
+
+当前润色版本：
+{current_polished}
+
+用户修改意见：
+{feedback}
+
+请根据用户意见进行针对性调整，直接输出最终优化版本，不要添加任何说明："""
+                    
+                    final_polished = llm_adapter.invoke(second_polish_prompt).strip()
+                    
+                    if final_polished and len(final_polished) > 10:
+                        # 更新润色文本框
+                        def update_ui():
+                            polished_text.configure(state="normal")
+                            polished_text.delete("0.0", "end")
+                            polished_text.insert("0.0", final_polished)
+                            feedback_text.delete("0.0", "end")
+                        
+                        dialog.after(0, update_ui)
+                        self.safe_log("✅ 二次润色完成")
+                    else:
+                        self.safe_log("❌ 二次润色返回内容为空")
+                        
+                except Exception as e:
+                    self.safe_log(f"❌ 二次润色失败: {str(e)}")
+                    import traceback
+                    self.safe_log(f"🐛 详细错误: {traceback.format_exc()}")
+            
+            threading.Thread(target=polish_task, daemon=True).start()
+        
+        second_polish_btn = ctk.CTkButton(
+            button_frame,
+            text="🔄 二次润色",
+            command=second_polish,
+            font=("Microsoft YaHei", 12),
+            fg_color="#9932CC"
+        )
+        second_polish_btn.grid(row=0, column=1, padx=5, pady=5, sticky="ew")
+        
+        # 保持原文按钮
+        def keep_original():
+            self.safe_log("📝 保持原始主题不变")
+            dialog.destroy()
+        
+        keep_btn = ctk.CTkButton(
+            button_frame,
+            text="📝 保持原文",
+            command=keep_original,
+            font=("Microsoft YaHei", 12),
+            fg_color="gray"
+        )
+        keep_btn.grid(row=0, column=2, padx=5, pady=5, sticky="ew")
+        
+        # 关闭按钮
+        close_btn = ctk.CTkButton(
+            button_frame,
+            text="❌ 关闭",
+            command=dialog.destroy,
+            font=("Microsoft YaHei", 12)
+        )
+        close_btn.grid(row=0, column=3, padx=5, pady=5, sticky="ew")
+    
+    def auto_get_chapter_num(self):
+        """自动获取当前应该写的章节号"""
+        try:
+            filepath = self.filepath_var.get().strip()
+            if not filepath:
+                self.safe_log("❌ 请先设置保存路径")
+                return
+            
+            chapters_dir = os.path.join(filepath, "chapters")
+            
+            if not os.path.exists(chapters_dir):
+                # 如果chapters目录不存在，说明是新项目，从第1章开始
+                self.chapter_num_var.set("1")
+                self.safe_log("✅ 检测到新项目，设置为第1章")
+                return
+            
+            # 扫描已存在的章节文件
+            existing_chapters = []
+            for filename in os.listdir(chapters_dir):
+                if filename.startswith("chapter_") and filename.endswith(".txt"):
+                    try:
+                        # 提取章节号
+                        chapter_num = int(filename.replace("chapter_", "").replace(".txt", ""))
+                        
+                        # 检查文件是否有内容
+                        chapter_file = os.path.join(chapters_dir, filename)
+                        if os.path.getsize(chapter_file) > 100:  # 文件大于100字节才算有效章节
+                            existing_chapters.append(chapter_num)
+                    except ValueError:
+                        continue
+            
+            if existing_chapters:
+                # 找到最大章节号，下一章就是要写的章节
+                max_chapter = max(existing_chapters)
+                next_chapter = max_chapter + 1
+                self.chapter_num_var.set(str(next_chapter))
+                self.safe_log(f"✅ 检测到已有{len(existing_chapters)}章，当前应写第{next_chapter}章")
+            else:
+                # 没有有效章节，从第1章开始
+                self.chapter_num_var.set("1")
+                self.safe_log("✅ 未检测到有效章节，设置为第1章")
+                
+        except Exception as e:
+            self.safe_log(f"❌ 自动获取章节号失败: {str(e)}")
+            # 出错时默认设置为第1章
+            self.chapter_num_var.set("1")
 
     def show_character_import_window(self):
         """显示角色导入窗口"""
@@ -385,6 +1333,7 @@ class NovelGeneratorGUI:
     generate_chapter_draft_ui = generate_chapter_draft_ui
     finalize_chapter_ui = finalize_chapter_ui
     do_consistency_check = do_consistency_check
+    do_smart_fix = do_smart_fix
     generate_batch_ui = generate_batch_ui
     import_knowledge_handler = import_knowledge_handler
     clear_vectorstore_handler = clear_vectorstore_handler
@@ -406,4 +1355,28 @@ class NovelGeneratorGUI:
     next_chapter = next_chapter
     test_llm_config = test_llm_config
     test_embedding_config = test_embedding_config
-    browse_folder = browse_folder
+    
+    def browse_folder(self):
+        selected_dir = filedialog.askdirectory()
+        if selected_dir:
+            self.filepath_var.set(selected_dir)
+    
+    def show_story_template_window(self):
+        """显示故事走线模板选择窗口"""
+        from ui.story_template_window import show_story_template_window
+        current = self.story_template_var.get()
+        result = show_story_template_window(self.master, current)
+        if result is not None:
+            self.story_template_var.set(result)
+            if result:
+                self.safe_log("✅ 已选择故事走线模板")
+            else:
+                self.safe_log("ℹ️ 已清空故事走线模板")
+    
+    def _update_topic_text(self, topic):
+        """更新主题文本框内容"""
+        try:
+            self.topic_text.delete("0.0", "end")
+            self.topic_text.insert("0.0", topic)
+        except Exception as e:
+            self.safe_log(f"❌ 更新主题失败: {str(e)}")

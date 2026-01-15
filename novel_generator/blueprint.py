@@ -54,7 +54,8 @@ def Chapter_blueprint_generate(
     llm_model: str,
     filepath: str,
     number_of_chapters: int,
-    user_guidance: str = "",  # 新增参数
+    user_guidance: str = "",
+    story_template: str = "",  # 新增：故事走线模板
     temperature: float = 0.7,
     max_tokens: int = 4096,
     timeout: int = 600
@@ -67,7 +68,14 @@ def Chapter_blueprint_generate(
       - 若章节数 <= chunk_size，直接一次性生成
       - 若章节数 > chunk_size，进行分块生成
     生成完成后输出至 Novel_directory.txt。
+    
+    story_template: 故事走线模板，用于指导章节目录生成
     """
+    # 合并用户指导和故事走线模板
+    combined_guidance = user_guidance
+    if story_template:
+        combined_guidance = f"{user_guidance}\n\n【故事走线模板】\n{story_template}" if user_guidance else f"【故事走线模板】\n{story_template}"
+    
     arch_file = os.path.join(filepath, "Novel_architecture.txt")
     if not os.path.exists(arch_file):
         logging.warning("Novel_architecture.txt not found. Please generate architecture first.")
@@ -114,7 +122,7 @@ def Chapter_blueprint_generate(
                 number_of_chapters=number_of_chapters,
                 n=current_start,
                 m=current_end,
-                user_guidance=user_guidance  # 新增参数
+                user_guidance=combined_guidance
             )
             logging.info(f"Generating chapters [{current_start}..{current_end}] in a chunk...")
             chunk_result = invoke_with_cleaning(llm_adapter, chunk_prompt)
@@ -135,7 +143,7 @@ def Chapter_blueprint_generate(
         prompt = chapter_blueprint_prompt.format(
             novel_architecture=architecture_text,
             number_of_chapters=number_of_chapters,
-            user_guidance=user_guidance  # 新增参数
+            user_guidance=combined_guidance
         )
         blueprint_text = invoke_with_cleaning(llm_adapter, prompt)
         if not blueprint_text.strip():
@@ -159,7 +167,7 @@ def Chapter_blueprint_generate(
             number_of_chapters=number_of_chapters,
             n=current_start,
             m=current_end,
-            user_guidance=user_guidance  # 新增参数
+            user_guidance=combined_guidance
         )
         logging.info(f"Generating chapters [{current_start}..{current_end}] in a chunk...")
         chunk_result = invoke_with_cleaning(llm_adapter, chunk_prompt)

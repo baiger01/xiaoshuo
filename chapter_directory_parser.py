@@ -21,12 +21,14 @@ def parse_chapter_blueprint(blueprint_text: str):
     chunks = re.split(r'\n\s*\n', blueprint_text.strip())
     results = []
 
-    # 兼容是否使用方括号包裹章节标题
+    # 兼容是否使用方括号包裹章节标题，以及是否使用**加粗
     # 例如：
     #   第1章 - 紫极光下的预兆
     # 或
     #   第1章 - [紫极光下的预兆]
-    chapter_number_pattern = re.compile(r'^第\s*(\d+)\s*章\s*-\s*\[?(.*?)\]?$')
+    # 或
+    #   **第1章 - 紫极光下的预兆**
+    chapter_number_pattern = re.compile(r'^\*{0,2}第\s*(\d+)\s*章\s*[-–—]\s*\[?(.*?)\]?\*{0,2}$')
 
     role_pattern     = re.compile(r'^本章定位：\s*\[?(.*)\]?$')
     purpose_pattern  = re.compile(r'^核心作用：\s*\[?(.*)\]?$')

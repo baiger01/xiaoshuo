@@ -48,36 +48,85 @@ def debug_log(prompt: str, response_content: str):
         f"\n[######################################### Response #########################################]\n{response_content}\n"
     )
 
-def invoke_with_cleaning(llm_adapter, prompt: str, max_retries: int = 3) -> str:
-    """调用 LLM 并清理返回结果"""
-    print("\n" + "="*50)
-    print("发送到 LLM 的提示词:")
-    print("-"*50)
-    print(prompt)
-    print("="*50 + "\n")
+def invoke_with_cleaning(llm_adapter, prompt: str, max_retries: int = 3, stream_callback=None) -> str:
+    """调用 LLM 并清理返回结果，支持流式输出"""
+    print("\n" + "="*100)
+    print("📤 发送到 LLM 的提示词:")
+    print("-"*100)
+    print(prompt[:1000] + "..." if len(prompt) > 1000 else prompt)
+    print("="*100 + "\n")
     
     result = ""
     retry_count = 0
     
     while retry_count < max_retries:
         try:
-            result = llm_adapter.invoke(prompt)
-            print("\n" + "="*50)
-            print("LLM 返回的内容:")
-            print("-"*50)
-            print(result)
-            print("="*50 + "\n")
+            print(f"🔄 正在调用LLM... (尝试 {retry_count + 1}/{max_retries})")
+            print(f"🔍 stream_callback存在: {stream_callback is not None}")
+            print(f"🔍 llm_adapter有invoke_stream: {hasattr(llm_adapter, 'invoke_stream')}")
+            
+            # 判断是否使用流式输出
+            if stream_callback and hasattr(llm_adapter, 'invoke_stream'):
+                print("🌊 使用流式调用模式")
+                # 流式调用
+                raw_result = llm_adapter.invoke_stream(prompt, callback=stream_callback)
+            else:
+                print("📦 使用普通调用模式")
+                # 普通调用
+                raw_result = llm_adapter.invoke(prompt)
+            
+            # 详细的调试输出
+            print("\n" + "="*100)
+            print("📥 LLM 返回的原始内容:")
+            print("-"*100)
+            print(f"🔍 返回类型: {type(raw_result)}")
+            print(f"🔍 返回值: {repr(raw_result)[:200] if raw_result else 'None/空'}")
+            
+            # 处理返回值
+            if raw_result is None:
+                result = ""
+                print("⚠️ LLM返回None!")
+            elif hasattr(raw_result, 'content'):
+                # 如果返回的是消息对象
+                result = raw_result.content if raw_result.content else ""
+                print(f"📦 从消息对象提取content: {result[:200] if result else '空'}...")
+            else:
+                result = str(raw_result) if raw_result else ""
+            
+            if result:
+                print(f"\n📊 返回内容长度: {len(result)} 字符")
+                print(result[:500] + "..." if len(result) > 500 else result)
+            else:
+                print("⚠️ 返回内容为空!")
+            print("="*100 + "\n")
             
             # 清理结果中的特殊格式标记
-            result = result.replace("```", "").strip()
             if result:
+                result = result.replace("```", "").strip()
+                # 移除可能的think标签
+                result = remove_think_tags(result)
+            
+            if result:
+                logging.info(f"LLM调用成功，返回{len(result)}字符")
                 return result
-            retry_count += 1
+            else:
+                print(f"⚠️ 清理后内容为空，重试中... ({retry_count + 1}/{max_retries})")
+                logging.warning(f"LLM返回空内容，重试 {retry_count + 1}/{max_retries}")
+                retry_count += 1
+                time.sleep(1)  # 等待1秒后重试
+                
         except Exception as e:
-            print(f"调用失败 ({retry_count + 1}/{max_retries}): {str(e)}")
+            print(f"❌ 调用失败 ({retry_count + 1}/{max_retries}): {str(e)}")
+            logging.error(f"LLM调用异常: {str(e)}")
+            import traceback
+            error_trace = traceback.format_exc()
+            print(f"🐛 详细错误:\n{error_trace}")
+            logging.error(f"详细错误: {error_trace}")
             retry_count += 1
             if retry_count >= max_retries:
                 raise e
+            time.sleep(2)  # 出错后等待2秒再重试
     
+    logging.warning(f"LLM调用{max_retries}次后仍返回空内容")
     return result
 

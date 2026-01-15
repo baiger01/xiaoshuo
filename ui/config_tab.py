@@ -358,12 +358,15 @@ def build_ai_config_tab(self):
     # 4) Model Name
     create_label_with_help(self, self.ai_config_tab, "模型名称:", "model_name", row_start+3, 0)
     self.model_name_var = ctk.StringVar(value="")
-    model_name_entry = ctk.CTkEntry(
+    # 将 combobox 保存为实例变量，以便在 main_window.py 中访问
+    self.model_name_combobox = ctk.CTkComboBox(
         self.ai_config_tab, 
-        textvariable=self.model_name_var,
-        font=("Microsoft YaHei", 12)
+        variable=self.model_name_var,
+        font=("Microsoft YaHei", 12),
+        values=[""],  # 初始为空，将通过获取模型列表填充
+        state="normal"  # 允许手动输入
     )
-    model_name_entry.grid(row=row_start+3, column=1, columnspan=2, padx=5, pady=5, sticky="nsew")
+    self.model_name_combobox.grid(row=row_start+3, column=1, columnspan=2, padx=5, pady=5, sticky="nsew")
     
     # 5) Temperature
     create_label_with_help(self, self.ai_config_tab, "Temperature:", "temperature", row_start+4, 0)
@@ -428,14 +431,28 @@ def build_ai_config_tab(self):
     )
     self.timeout_value_label.grid(row=row_start+6, column=2, padx=5, pady=5, sticky="w")
     
-    # 测试按钮
+    # 测试按钮和查看模型按钮
+    btn_test_frame = ctk.CTkFrame(self.ai_config_tab)
+    btn_test_frame.grid(row=row_start+7, column=0, columnspan=3, padx=5, pady=5, sticky="ew")
+    btn_test_frame.columnconfigure(0, weight=1)
+    btn_test_frame.columnconfigure(1, weight=1)
+    
     test_btn = ctk.CTkButton(
-        self.ai_config_tab, 
+        btn_test_frame, 
         text="测试配置", 
         command=self.test_llm_config,
         font=("Microsoft YaHei", 12)
     )
-    test_btn.grid(row=row_start+7, column=0, columnspan=3, padx=5, pady=5, sticky="ew")
+    test_btn.grid(row=0, column=0, padx=2, pady=2, sticky="ew")
+    
+    fetch_models_btn = ctk.CTkButton(
+        btn_test_frame,
+        text="查看可用模型",
+        command=self.fetch_available_models,
+        font=("Microsoft YaHei", 12),
+        fg_color="#2E8B57"
+    )
+    fetch_models_btn.grid(row=0, column=1, padx=2, pady=2, sticky="ew")
 
     # 初始化当前配置
     on_config_selected(config_names[0])
@@ -534,17 +551,43 @@ def build_embeddings_config_tab(self):
 
     # 4) Embedding Model Name
     create_label_with_help(self, parent=self.embeddings_config_tab, label_text="Embedding Model Name:", tooltip_key="embedding_model_name", row=3, column=0, font=("Microsoft YaHei", 12))
-    emb_model_name_entry = ctk.CTkEntry(self.embeddings_config_tab, textvariable=self.embedding_model_name_var, font=("Microsoft YaHei", 12))
-    emb_model_name_entry.grid(row=3, column=1, padx=5, pady=5, sticky="nsew")
+    # 将 combobox 保存为实例变量，以便在 main_window.py 中访问
+    self.embedding_model_name_combobox = ctk.CTkComboBox(
+        self.embeddings_config_tab, 
+        variable=self.embedding_model_name_var, 
+        font=("Microsoft YaHei", 12),
+        values=[""],  # 初始为空，将通过获取模型列表填充
+        state="normal"  # 允许手动输入
+    )
+    self.embedding_model_name_combobox.grid(row=3, column=1, padx=5, pady=5, sticky="nsew")
 
     # 5) Retrieval Top-K
     create_label_with_help(self, parent=self.embeddings_config_tab, label_text="Retrieval Top-K:", tooltip_key="embedding_retrieval_k", row=4, column=0, font=("Microsoft YaHei", 12))
     emb_retrieval_k_entry = ctk.CTkEntry(self.embeddings_config_tab, textvariable=self.embedding_retrieval_k_var, font=("Microsoft YaHei", 12))
     emb_retrieval_k_entry.grid(row=4, column=1, padx=5, pady=5, sticky="nsew")
 
-    # 添加测试按钮
-    test_btn = ctk.CTkButton(self.embeddings_config_tab, text="测试配置", command=self.test_embedding_config, font=("Microsoft YaHei", 12))
-    test_btn.grid(row=5, column=0, columnspan=2, padx=5, pady=5, sticky="ew")
+    # 添加测试按钮和查看模型按钮
+    btn_emb_frame = ctk.CTkFrame(self.embeddings_config_tab)
+    btn_emb_frame.grid(row=5, column=0, columnspan=2, padx=5, pady=5, sticky="ew")
+    btn_emb_frame.columnconfigure(0, weight=1)
+    btn_emb_frame.columnconfigure(1, weight=1)
+    
+    test_btn = ctk.CTkButton(
+        btn_emb_frame, 
+        text="测试配置", 
+        command=self.test_embedding_config, 
+        font=("Microsoft YaHei", 12)
+    )
+    test_btn.grid(row=0, column=0, padx=2, pady=2, sticky="ew")
+    
+    fetch_emb_models_btn = ctk.CTkButton(
+        btn_emb_frame,
+        text="查看可用模型",
+        command=self.fetch_available_embedding_models,
+        font=("Microsoft YaHei", 12),
+        fg_color="#2E8B57"
+    )
+    fetch_emb_models_btn.grid(row=0, column=1, padx=2, pady=2, sticky="ew")
 
 def build_config_choose_tab(self):
 

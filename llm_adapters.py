@@ -39,6 +39,18 @@ class BaseLLMAdapter:
     """
     def invoke(self, prompt: str) -> str:
         raise NotImplementedError("Subclasses must implement .invoke(prompt) method.")
+    
+    def invoke_stream(self, prompt: str, callback=None):
+        """
+        流式调用LLM，每次收到内容时调用callback
+        callback(chunk: str) - 每次收到的文本片段
+        返回完整的响应文本
+        """
+        # 默认实现：直接调用invoke，不支持流式
+        result = self.invoke(prompt)
+        if callback and result:
+            callback(result)
+        return result
 
 class DeepSeekAdapter(BaseLLMAdapter):
     """
@@ -66,7 +78,12 @@ class DeepSeekAdapter(BaseLLMAdapter):
         if not response:
             logging.warning("No response from DeepSeekAdapter.")
             return ""
-        return response.content
+        content = response.content
+        if content:
+            logging.info(f"DeepSeekAdapter返回内容长度: {len(content)}")
+        else:
+            logging.warning(f"DeepSeekAdapter response.content为空, response类型: {type(response)}, response: {repr(response)[:200]}")
+        return content if content else ""
 
 class OpenAIAdapter(BaseLLMAdapter):
     """
@@ -88,13 +105,62 @@ class OpenAIAdapter(BaseLLMAdapter):
             temperature=self.temperature,
             timeout=self.timeout
         )
+        
+        # 创建原生OpenAI客户端用于流式输出
+        self._openai_client = OpenAI(
+            api_key=self.api_key,
+            base_url=self.base_url,
+            timeout=self.timeout
+        )
 
     def invoke(self, prompt: str) -> str:
         response = self._client.invoke(prompt)
         if not response:
             logging.warning("No response from OpenAIAdapter.")
             return ""
-        return response.content
+        # 添加调试日志
+        content = response.content
+        if content:
+            logging.info(f"OpenAIAdapter返回内容长度: {len(content)}")
+        else:
+            logging.warning(f"OpenAIAdapter response.content为空, response类型: {type(response)}, response: {repr(response)[:200]}")
+        return content if content else ""
+    
+    def invoke_stream(self, prompt: str, callback=None):
+        """流式调用LLM"""
+        try:
+            logging.info(f"OpenAIAdapter开始流式调用, callback={callback is not None}")
+            print(f"🌊 开始流式输出, callback存在: {callback is not None}")
+            
+            full_response = ""
+            stream = self._openai_client.chat.completions.create(
+                model=self.model_name,
+                messages=[{"role": "user", "content": prompt}],
+                max_tokens=self.max_tokens,
+                temperature=self.temperature,
+                stream=True
+            )
+            
+            chunk_count = 0
+            for chunk in stream:
+                if chunk.choices and chunk.choices[0].delta.content:
+                    content = chunk.choices[0].delta.content
+                    full_response += content
+                    chunk_count += 1
+                    if callback:
+                        try:
+                            callback(content)
+                        except Exception as cb_err:
+                            logging.error(f"流式回调执行失败: {cb_err}")
+            
+            logging.info(f"OpenAIAdapter流式调用完成, 共{chunk_count}个chunk, 总长度{len(full_response)}")
+            print(f"🌊 流式输出完成, 共{chunk_count}个chunk, 总长度{len(full_response)}")
+            return full_response
+        except Exception as e:
+            logging.error(f"OpenAIAdapter流式调用失败: {e}, 回退到普通调用")
+            print(f"❌ 流式调用失败: {e}, 回退到普通调用")
+            # 回退到非流式调用
+            return self.invoke(prompt)
 
 class GeminiAdapter(BaseLLMAdapter):
     """

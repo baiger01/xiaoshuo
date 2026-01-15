@@ -52,6 +52,8 @@ def generate_novel_architecture_ui(self):
             word_number = self.safe_get_int(self.word_number_var, 3000)
             # 获取内容指导
             user_guidance = self.user_guide_text.get("0.0", "end").strip()
+            # 获取故事走线模板
+            story_template = self.story_template_var.get().strip()
 
             self.safe_log("开始生成小说架构...")
             Novel_architecture_generate(
@@ -67,7 +69,8 @@ def generate_novel_architecture_ui(self):
                 temperature=temperature,
                 max_tokens=max_tokens,
                 timeout=timeout_val,
-                user_guidance=user_guidance  # 添加内容指导参数
+                user_guidance=user_guidance,
+                story_template=story_template  # 添加故事走线模板参数
             )
             self.safe_log("✅ 小说架构生成完成。请在 'Novel Architecture' 标签页查看或编辑。")
         except Exception:
@@ -100,7 +103,8 @@ def generate_chapter_blueprint_ui(self):
             timeout_val = self.loaded_config["llm_configs"][self.chapter_outline_llm_var.get()]["timeout"]
 
 
-            user_guidance = self.user_guide_text.get("0.0", "end").strip()  # 新增获取用户指导
+            user_guidance = self.user_guide_text.get("0.0", "end").strip()
+            story_template = self.story_template_var.get().strip()  # 获取故事走线模板
 
             self.safe_log("开始生成章节蓝图...")
             Chapter_blueprint_generate(
@@ -113,7 +117,8 @@ def generate_chapter_blueprint_ui(self):
                 temperature=temperature,
                 max_tokens=max_tokens,
                 timeout=timeout_val,
-                user_guidance=user_guidance  # 新增参数
+                user_guidance=user_guidance,
+                story_template=story_template  # 添加故事走线模板参数
             )
             self.safe_log("✅ 章节蓝图生成完成。请在 'Chapter Blueprint' 标签页查看或编辑。")
         except Exception:
@@ -275,6 +280,14 @@ def generate_chapter_draft_ui(self):
                 return
 
             self.safe_log("开始生成章节草稿...")
+            
+            # 清空本章内容框，准备流式输出
+            self.stream_clear()
+            
+            # 创建流式输出回调
+            def stream_callback(chunk):
+                self.stream_append(chunk)
+            
             from novel_generator.chapter import generate_chapter_draft
             draft_text = generate_chapter_draft(
                 api_key=api_key,
@@ -297,11 +310,11 @@ def generate_chapter_draft_ui(self):
                 interface_format=interface_format,
                 max_tokens=max_tokens,
                 timeout=timeout_val,
-                custom_prompt_text=edited_prompt  # 使用用户编辑后的提示词
+                custom_prompt_text=edited_prompt,  # 使用用户编辑后的提示词
+                stream_callback=stream_callback  # 流式输出回调
             )
             if draft_text:
-                self.safe_log(f"✅ 第{chap_num}章草稿生成完成。请在左侧查看或编辑。")
-                self.master.after(0, lambda: self.show_chapter_in_textbox(draft_text))
+                self.safe_log(f"✅ 第{chap_num}章草稿生成完成，共 {len(draft_text)} 字")
             else:
                 self.safe_log("⚠️ 本章草稿生成失败或无内容。")
         except Exception:
@@ -533,7 +546,7 @@ def generate_batch_ui(self):
         dialog.wait_window(dialog)
         return result
     
-    def generate_chapter_batch(self ,i ,word, min, auto_enrich):
+    def generate_chapter_batch(self, chapter_num, word, min_words, auto_enrich):
         draft_interface_format = self.loaded_config["llm_configs"][self.prompt_draft_llm_var.get()]["interface_format"]
         draft_api_key = self.loaded_config["llm_configs"][self.prompt_draft_llm_var.get()]["api_key"]
         draft_base_url = self.loaded_config["llm_configs"][self.prompt_draft_llm_var.get()]["base_url"]
@@ -559,7 +572,7 @@ def generate_batch_ui(self):
             base_url=draft_base_url,
             model_name=draft_model_name,
             filepath=self.filepath_var.get().strip(),
-            novel_number=i,
+            novel_number=chapter_num,
             word_number=word,
             temperature=draft_temperature,
             user_guidance=user_guidance,
@@ -587,12 +600,11 @@ def generate_batch_ui(self):
                         file_path = os.path.join(root, file)
                         try:
                             with open(file_path, 'r', encoding='utf-8') as f:
-                                role_contents.append(f.read().strip())  # 直接使用文件内容，不添加重复名字
+                                role_contents.append(f.read().strip())
                         except Exception as e:
                             self.safe_log(f"读取角色文件 {file} 失败: {str(e)}")
         if role_contents:
             role_content_str = "\n".join(role_contents)
-            # 更精确的替换逻辑，处理不同情况下的占位符
             placeholder_variations = [
                 "核心人物(可能未指定)：{characters_involved}",
                 "核心人物：{characters_involved}",
@@ -607,19 +619,24 @@ def generate_batch_ui(self):
                         f"核心人物：\n{role_content_str}"
                     )
                     break
-            else:  # 如果没有找到任何已知占位符变体
+            else:
                 lines = final_prompt.split('\n')
-                for i, line in enumerate(lines):
+                for idx, line in enumerate(lines):
                     if "核心人物" in line and "：" in line:
-                        lines[i] = f"核心人物：\n{role_content_str}"
+                        lines[idx] = f"核心人物：\n{role_content_str}"
                         break
                 final_prompt = '\n'.join(lines)
+        
+        # 创建流式输出回调
+        def stream_callback(chunk):
+            self.stream_append(chunk)
+        
         draft_text = generate_chapter_draft(
             api_key=draft_api_key,
             base_url=draft_base_url,
             model_name=draft_model_name,
             filepath=self.filepath_var.get().strip(),
-            novel_number=i,
+            novel_number=chapter_num,
             word_number=word,
             temperature=draft_temperature,
             user_guidance=user_guidance,
@@ -635,7 +652,8 @@ def generate_batch_ui(self):
             interface_format=draft_interface_format,
             max_tokens=draft_max_tokens,
             timeout=draft_timeout,
-            custom_prompt_text=final_prompt  
+            custom_prompt_text=final_prompt,
+            stream_callback=stream_callback
         )
 
         finalize_interface_format = self.loaded_config["llm_configs"][self.final_chapter_llm_var.get()]["interface_format"]
@@ -648,9 +666,9 @@ def generate_batch_ui(self):
 
         chapters_dir = os.path.join(self.filepath_var.get().strip(), "chapters")
         os.makedirs(chapters_dir, exist_ok=True)
-        chapter_path = os.path.join(chapters_dir, f"chapter_{i}.txt")
-        if len(draft_text) < 0.7 * min and auto_enrich:
-            self.safe_log(f"第{i}章草稿字数 ({len(draft_text)}) 低于目标字数({min})的70%，正在扩写...")
+        chapter_path = os.path.join(chapters_dir, f"chapter_{chapter_num}.txt")
+        if draft_text and len(draft_text) < 0.7 * min_words and auto_enrich:
+            self.safe_log(f"第{chapter_num}章草稿字数 ({len(draft_text)}) 低于目标字数({min_words})的70%，正在扩写...")
             enriched = enrich_chapter_text(
                 chapter_text=draft_text,
                 word_number=word,
@@ -663,32 +681,64 @@ def generate_batch_ui(self):
                 timeout=draft_timeout
             )
             draft_text = enriched
-        clear_file_content(chapter_path)
-        save_string_to_txt(draft_text, chapter_path)
-        finalize_chapter(
-            novel_number=i,
-            word_number=word,
-            api_key=finalize_api_key,
-            base_url=finalize_base_url,
-            model_name=finalize_model_name,
-            temperature=finalize_temperature,
-            filepath=self.filepath_var.get().strip(),
-            embedding_api_key=embedding_api_key,
-            embedding_url=embedding_url,
-            embedding_interface_format=embedding_interface_format,
-            embedding_model_name=embedding_model_name,
-            interface_format=finalize_interface_format,
-            max_tokens=finalize_max_tokens,
-            timeout=finalize_timeout
-        )
+        if draft_text:
+            clear_file_content(chapter_path)
+            save_string_to_txt(draft_text, chapter_path)
+            finalize_chapter(
+                novel_number=chapter_num,
+                word_number=word,
+                api_key=finalize_api_key,
+                base_url=finalize_base_url,
+                model_name=finalize_model_name,
+                temperature=finalize_temperature,
+                filepath=self.filepath_var.get().strip(),
+                embedding_api_key=embedding_api_key,
+                embedding_url=embedding_url,
+                embedding_interface_format=embedding_interface_format,
+                embedding_model_name=embedding_model_name,
+                interface_format=finalize_interface_format,
+                max_tokens=finalize_max_tokens,
+                timeout=finalize_timeout
+            )
 
 
     result = open_batch_dialog()
     if result["close"]:
         return
 
-    for i in range(int(result["start"]), int(result["end"]) + 1):
-        generate_chapter_batch(self, i, int(result["word"]), int(result["min"]), result["auto_enrich"])
+    # 将批量生成放到后台线程中执行
+    def batch_task():
+        try:
+            start_chapter = int(result["start"])
+            end_chapter = int(result["end"])
+            word_count = int(result["word"])
+            min_word = int(result["min"])
+            auto_enrich = result["auto_enrich"]
+            
+            total = end_chapter - start_chapter + 1
+            self.safe_log(f"🚀 开始批量生成章节 {start_chapter} - {end_chapter}，共 {total} 章")
+            
+            for chapter_num in range(start_chapter, end_chapter + 1):
+                try:
+                    self.safe_log(f"📝 正在生成第 {chapter_num} 章 ({chapter_num - start_chapter + 1}/{total})...")
+                    self.stream_clear()  # 清空本章内容框
+                    
+                    generate_chapter_batch(self, chapter_num, word_count, min_word, auto_enrich)
+                    
+                    self.safe_log(f"✅ 第 {chapter_num} 章生成完成")
+                    
+                except Exception as e:
+                    self.safe_log(f"❌ 第 {chapter_num} 章生成失败: {str(e)}")
+                    # 继续下一章，不中断整个批量任务
+                    continue
+            
+            self.safe_log(f"🎉 批量生成完成！共处理 {total} 章")
+            
+        except Exception as e:
+            self.safe_log(f"❌ 批量生成出错: {str(e)}")
+            self.handle_exception("批量生成时出错")
+    
+    threading.Thread(target=batch_task, daemon=True).start()
 
 
 def import_knowledge_handler(self):
@@ -796,3 +846,91 @@ def show_plot_arcs_ui(self):
     text_area.pack(fill="both", expand=True, padx=10, pady=10)
     text_area.insert("0.0", arcs_text)
     text_area.configure(state="disabled")
+def do_smart_fix(self):
+    """智能修改当前章节"""
+    filepath = self.filepath_var.get().strip()
+    if not filepath:
+        messagebox.showwarning("警告", "请先配置保存文件路径。")
+        return
+
+    def task():
+        self.disable_button_safe(self.btn_smart_fix)
+        try:
+            # 获取LLM配置
+            interface_format = self.interface_format_var.get().strip()
+            api_key = self.api_key_var.get().strip()
+            base_url = self.base_url_var.get().strip()
+            model_name = self.model_name_var.get().strip()
+            temperature = self.temperature_var.get()
+            max_tokens = self.max_tokens_var.get()
+            timeout = self.timeout_var.get()
+
+            if not api_key or not model_name:
+                self.safe_log("❌ 请先配置API Key和模型")
+                return
+
+            chap_num = self.safe_get_int(self.chapter_num_var, 1)
+            chap_file = os.path.join(filepath, "chapters", f"chapter_{chap_num}.txt")
+            chapter_text = read_file(chap_file)
+
+            if not chapter_text.strip():
+                self.safe_log("⚠️ 当前章节文件为空或不存在，无法修改。")
+                return
+
+            # 确认对话框
+            if not messagebox.askyesno("确认智能修改", 
+                f"确定要对第{chap_num}章进行智能修改吗？\n\n注意：这将覆盖原文件，建议先备份。"):
+                return
+
+            self.safe_log("🔧 开始智能修改章节...")
+            
+            # 导入智能修改函数
+            from consistency_checker import smart_fix_chapter
+            
+            # 读取相关文件
+            novel_setting = read_file(os.path.join(filepath, "novel_architecture.txt"))
+            character_state = read_file(os.path.join(filepath, "character_state.txt"))
+            global_summary = read_file(os.path.join(filepath, "global_summary.txt"))
+            plot_arcs = read_file(os.path.join(filepath, "plot_arcs.txt"))
+            
+            # 执行智能修改
+            fixed_text = smart_fix_chapter(
+                novel_setting=novel_setting,
+                character_state=character_state,
+                global_summary=global_summary,
+                chapter_text=chapter_text,
+                api_key=api_key,
+                base_url=base_url,
+                model_name=model_name,
+                temperature=temperature,
+                interface_format=interface_format,
+                max_tokens=max_tokens,
+                timeout=timeout,
+                plot_arcs=plot_arcs
+            )
+            
+            if fixed_text and "智能修改失败" not in fixed_text:
+                # 保存修改后的章节
+                save_string_to_txt(fixed_text, chap_file)
+                
+                # 显示在界面上
+                self.master.after(0, lambda: self.show_chapter_in_textbox(fixed_text))
+                
+                self.safe_log(f"✅ 第{chap_num}章智能修改完成")
+                self.safe_log(f"📊 原文字数: {len(chapter_text)}, 修改后字数: {len(fixed_text)}")
+                
+                # 询问是否需要再次检查一致性
+                def ask_recheck():
+                    if messagebox.askyesno("建议", "修改完成！是否立即进行一致性检查？"):
+                        self.do_consistency_check()
+                
+                self.master.after(100, ask_recheck)
+            else:
+                self.safe_log("❌ 智能修改失败，请检查配置或重试")
+                
+        except Exception:
+            self.handle_exception("智能修改时出错")
+        finally:
+            self.enable_button_safe(self.btn_smart_fix)
+    
+    threading.Thread(target=task, daemon=True).start()

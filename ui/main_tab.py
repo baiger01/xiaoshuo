@@ -8,7 +8,7 @@ def build_main_tab(self):
     """
     主Tab包含左侧的"本章内容"编辑框和输出日志，以及右侧的主要操作和参数设置区
     """
-    self.main_tab = self.tabview.add("Main Functions")
+    self.main_tab = self.tabview.add("主要功能")
     self.main_tab.rowconfigure(0, weight=1)
     self.main_tab.columnconfigure(0, weight=1)
     self.main_tab.columnconfigure(1, weight=0)
@@ -24,16 +24,16 @@ def build_main_tab(self):
 
 def build_left_layout(self):
     """
-    左侧区域：本章内容(可编辑) + Step流程按钮 + 输出日志(只读)
+    左侧区域：本章内容(可编辑，支持流式输出) + Step流程按钮 + 输出日志(只读)
     """
     self.left_frame.grid_rowconfigure(0, weight=0)
-    self.left_frame.grid_rowconfigure(1, weight=2)
+    self.left_frame.grid_rowconfigure(1, weight=3)  # 本章内容
     self.left_frame.grid_rowconfigure(2, weight=0)
-    self.left_frame.grid_rowconfigure(3, weight=0)
-    self.left_frame.grid_rowconfigure(4, weight=1)
+    self.left_frame.grid_rowconfigure(3, weight=1)  # 日志
     self.left_frame.columnconfigure(0, weight=1)
 
-    self.chapter_label = ctk.CTkLabel(self.left_frame, text="本章内容（可编辑）  字数：0", font=("Microsoft YaHei", 12))
+    # ========== 本章内容区域 ==========
+    self.chapter_label = ctk.CTkLabel(self.left_frame, text="📝 本章内容（可编辑）  字数：0", font=("Microsoft YaHei", 12))
     self.chapter_label.grid(row=0, column=0, padx=5, pady=(5, 0), sticky="w")
 
     # 章节文本编辑框
@@ -41,21 +41,18 @@ def build_left_layout(self):
     TextWidgetContextMenu(self.chapter_result)
     self.chapter_result.grid(row=1, column=0, sticky="nsew", padx=5, pady=(0, 5))
 
-
-
     def update_word_count(event=None):
         text = self.chapter_result.get("0.0", "end")
         count = len(text) - 1  # 减去最后一个换行符
-        self.chapter_label.configure(text=f"本章内容（可编辑）  字数：{count}")
+        self.chapter_label.configure(text=f"📝 本章内容（可编辑）  字数：{count}")
 
     self.chapter_result.bind("<KeyRelease>", update_word_count)
     self.chapter_result.bind("<ButtonRelease>", update_word_count)
 
-    # Step 按钮区域
+    # ========== Step 按钮区域 ==========
     self.step_buttons_frame = ctk.CTkFrame(self.left_frame)
     self.step_buttons_frame.grid(row=2, column=0, sticky="ew", padx=5, pady=5)
     self.step_buttons_frame.columnconfigure((0, 1, 2, 3, 4), weight=1)
-
 
     self.btn_generate_architecture = ctk.CTkButton(
         self.step_buttons_frame,
@@ -97,14 +94,13 @@ def build_left_layout(self):
     )
     self.btn_batch_generate.grid(row=0, column=4, padx=5, pady=2, sticky="ew")
 
+    # ========== 日志区域 ==========
+    log_label = ctk.CTkLabel(self.left_frame, text="📋 输出日志", font=("Microsoft YaHei", 12))
+    log_label.grid(row=3, column=0, padx=5, pady=(5, 0), sticky="nw")
 
-    # 日志文本框
-    log_label = ctk.CTkLabel(self.left_frame, text="输出日志 (只读)", font=("Microsoft YaHei", 12))
-    log_label.grid(row=3, column=0, padx=5, pady=(5, 0), sticky="w")
-
-    self.log_text = ctk.CTkTextbox(self.left_frame, wrap="word", font=("Microsoft YaHei", 12))
+    self.log_text = ctk.CTkTextbox(self.left_frame, wrap="word", font=("Microsoft YaHei", 11))
     TextWidgetContextMenu(self.log_text)
-    self.log_text.grid(row=4, column=0, sticky="nsew", padx=5, pady=(0, 5))
+    self.log_text.grid(row=3, column=0, sticky="nsew", padx=5, pady=(25, 5))
     self.log_text.configure(state="disabled")
 
 def build_right_layout(self):
